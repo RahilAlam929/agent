@@ -3,6 +3,9 @@
 const t = require('tap')
 const timers = require('timers/promises')
 const dns = require('dns')
+const http = require('http')
+const https = require('https')
+const { Agent: AgentBase } = require('agent-base')
 const { createSetup, mockConnect } = require('./fixtures/setup.js')
 
 const agentTest = (t, opts) => {
@@ -95,6 +98,35 @@ const agentTest = (t, opts) => {
     res.resume()
     await new Promise(resolve => res.on('end', resolve))
   })
+
+  if (!hasProxy) {
+    t.test('supports delegated agent requests', async (t) => {
+      const { server, agent } = await setup(t)
+      const parsed = new URL(server.address)
+      const request = parsed.protocol === 'https:' ? https : http
+
+      class Delegate extends AgentBase {
+        async connect () {
+          return agent
+        }
+      }
+
+      const delegatedAgent = new Delegate()
+      t.teardown(() => delegatedAgent.destroy())
+
+      const res = await new Promise((resolve, reject) => {
+        const req = request.get(server.address, {
+          agent: delegatedAgent,
+          rejectUnauthorized: false,
+        }, resolve)
+        req.on('error', reject)
+      })
+
+      t.equal(res.statusCode, 200)
+      res.resume()
+      await new Promise(resolve => res.on('end', resolve))
+    })
+  }
 
   t.test('can limit sockets', async (t) => {
     const { server, proxy, client } = await setup(t, {
